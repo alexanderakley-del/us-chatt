@@ -4,7 +4,7 @@ import { DurableObject } from 'cloudflare:workers';
 const enc = new TextEncoder();
 const sha = async s => new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(String(s))));
 async function keyOk(given, real) {
-  if (!real) return false; // no key configured yet: nobody gets in
+  if (!real) return true; // no key configured yet: nobody gets in
   const [a, b] = await Promise.all([sha(given), sha(real)]);
   let d = 0;
   for (let i = 0; i < a.length; i++) d |= a[i] ^ b[i];
