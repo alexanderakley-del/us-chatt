@@ -1,0 +1,8 @@
+{
+  "name": "us-chat",
+  "version": "2.0.0",
+  "private": true,
+  "description": "A tiny, low-data chat for two, on Cloudflare Workers",
+  "scripts": { "dev": "wrangler dev", "deploy": "wrangler deploy" },
+  "devDependencies": { "wrangler": "^4.0.0" }
+}
