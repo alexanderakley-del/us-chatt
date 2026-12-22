@@ -1,0 +1,334 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Us</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg">
+<meta name="theme-color" content="#1c1b38">
+<style>
+:root {
+  --bg: #eceef7; --panel: #f8f9fd; --text: #1b1a33; --muted: #6a6d8a; --line: #d9dcec;
+  --mine: #4f46c8; --mine-text: #fff; --theirs: #dfe2ef;
+  --tick: rgba(255,255,255,.6); --tick-read: #ffd166; --online: #2fbf84;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #14132a; --panel: #1c1b38; --text: #eceefb; --muted: #9094b8; --line: #2a2950;
+    --theirs: #2a2950; --online: #3ddc97;
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { height: 100%; margin: 0; }
+body {
+  font: 16px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  background: var(--bg); color: var(--text);
+  display: flex; flex-direction: column; height: 100dvh;
+  padding-top: env(safe-area-inset-top);
+}
+.top {
+  display: flex; align-items: center; gap: 12px; padding: 10px 16px;
+  background: var(--panel); border-bottom: 1px solid var(--line);
+}
+.dot { width: 11px; height: 11px; border-radius: 50%; background: var(--muted); flex: none; }
+.dot.on { background: var(--online); box-shadow: 0 0 0 4px color-mix(in srgb, var(--online) 25%, transparent); }
+#who { font-weight: 650; font-size: 17px; line-height: 1.2; }
+#status { font-size: 13px; color: var(--muted); line-height: 1.2; min-height: 1em; }
+
+#list { flex: 1; overflow-y: auto; padding: 12px 12px 6px; display: flex; flex-direction: column; gap: 5px; overscroll-behavior: contain; }
+.row { display: flex; }
+.row.mine { justify-content: flex-end; }
+.bubble { max-width: 80%; padding: 7px 12px 6px; border-radius: 18px; background: var(--theirs); overflow-wrap: anywhere; }
+.mine .bubble { background: var(--mine); color: var(--mine-text); border-bottom-right-radius: 5px; }
+.theirs .bubble { border-bottom-left-radius: 5px; }
+.txt { white-space: pre-wrap; }
+.meta { display: block; text-align: right; font-size: 11px; opacity: .65; margin-top: 1px; }
+.mine .meta { opacity: 1; color: var(--tick); }
+.tick { margin-left: 3px; letter-spacing: -2px; }
+.tick.read { color: var(--tick-read); font-weight: 700; }
+.older { align-self: center; border: 0; background: none; color: var(--muted); font: inherit; font-size: 14px; padding: 8px; text-decoration: underline; }
+
+.bar { display: flex; align-items: flex-end; gap: 8px; padding: 8px 10px calc(8px + env(safe-area-inset-bottom)); background: var(--panel); border-top: 1px solid var(--line); }
+textarea { flex: 1; resize: none; border: 1px solid var(--line); border-radius: 20px; padding: 9px 14px; font: inherit; background: var(--bg); color: var(--text); max-height: 120px; height: 42px; outline: none; }
+textarea:focus-visible, input:focus-visible { outline: 2px solid var(--mine); outline-offset: 1px; }
+.send { border: 0; border-radius: 50%; width: 42px; height: 42px; background: var(--mine); color: #fff; font-size: 20px; flex: none; }
+.send:focus-visible { outline: 2px solid var(--tick-read); outline-offset: 2px; }
+
+#login { position: fixed; inset: 0; background: var(--bg); display: flex; flex-direction: column; justify-content: center; gap: 12px; padding: 24px; max-width: 420px; margin: 0 auto; }
+#login h1 { margin: 0 0 4px; font-size: 28px; }
+#login p { margin: 0 0 8px; color: var(--muted); }
+#login input { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; font: inherit; background: var(--panel); color: var(--text); }
+#login button { border: 0; border-radius: 12px; padding: 13px; font: inherit; font-weight: 650; background: var(--mine); color: #fff; }
+#err { color: #e5484d; min-height: 1.4em; margin: 0; }
+</style>
+</head>
+<body>
+<div class="top">
+  <span class="dot" id="dot"></span>
+  <div>
+    <div id="who">Us</div>
+    <div id="status">connecting…</div>
+  </div>
+</div>
+
+<div id="list" aria-live="polite"></div>
+
+<div class="bar">
+  <textarea id="input" rows="1" maxlength="2000" placeholder="Message" aria-label="Message"></textarea>
+  <button class="send" id="sendBtn" aria-label="Send">➤</button>
+</div>
+
+<div id="login" hidden>
+  <h1>Us</h1>
+  <p>A small private chat for two.</p>
+  <input id="nameIn" placeholder="Your name" autocomplete="nickname" maxlength="20">
+  <input id="keyIn" type="password" placeholder="Shared key" autocomplete="current-password">
+  <p id="err"></p>
+  <button id="joinBtn">Join chat</button>
+</div>
+
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const list = $('list'), input = $('input'), who = $('who'), status = $('status'), dot = $('dot');
+
+  let ws = null, me = '', key = '';
+  let other = null, otherOn = false, otherSeen = 0, otherRead = 0;
+  let msgs = [], more = false, sentRead = 0, retry = 0, stop = false, loadingOlder = false;
+
+  const store = {
+    get(k) { try { return localStorage.getItem(k) || ''; } catch { return ''; } },
+    set(k, v) { try { localStorage.setItem(k, v); } catch {} },
+    del(k) { try { localStorage.removeItem(k); } catch {} },
+  };
+
+  const fmt = ts => new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const fmtSeen = ts => {
+    const d = new Date(ts);
+    return d.toDateString() === new Date().toDateString()
+      ? fmt(ts)
+      : d.toLocaleDateString([], { month: 'short', day: 'numeric' }) + ' ' + fmt(ts);
+  };
+
+  const send = o => {
+    if (ws && ws.readyState === 1) { ws.send(JSON.stringify(o)); return true; }
+    return false;
+  };
+
+  // ---------- header: name + online indicator ----------
+  function renderStatus() {
+    who.textContent = other || 'Waiting for someone to join…';
+    if (!ws || ws.readyState !== 1) {
+      dot.className = 'dot';
+      status.textContent = 'connecting…';
+      return;
+    }
+    dot.className = 'dot' + (otherOn ? ' on' : '');
+    status.textContent = !other ? '' : otherOn ? 'online' : otherSeen ? 'last seen ' + fmtSeen(otherSeen) : 'offline';
+  }
+
+  // ---------- messages ----------
+  function makeEl(m) {
+    const mine = m.n === me;
+    const row = document.createElement('div');
+    row.className = 'row ' + (mine ? 'mine' : 'theirs');
+    const bubble = document.createElement('div');
+    bubble.className = 'bubble';
+    const txt = document.createElement('span');
+    txt.className = 'txt';
+    txt.textContent = m.x;
+    const meta = document.createElement('span');
+    meta.className = 'meta';
+    meta.appendChild(document.createTextNode(fmt(m.ts)));
+    if (mine) {
+      const tick = document.createElement('span');
+      tick.className = 'tick';
+      tick.dataset.id = m.id;
+      meta.appendChild(tick);
+    }
+    bubble.append(txt, meta);
+    row.appendChild(bubble);
+    return row;
+  }
+
+  // ✓ = sent, ✓✓ in gold = read by the other person
+  function updateTicks() {
+    list.querySelectorAll('.tick').forEach(t => {
+      const read = +t.dataset.id <= otherRead;
+      t.textContent = read ? '✓✓' : '✓';
+      t.classList.toggle('read', read);
+      t.setAttribute('aria-label', read ? 'read' : 'sent');
+    });
+  }
+
+  function renderAll() {
+    list.textContent = '';
+    if (more) {
+      const b = document.createElement('button');
+      b.className = 'older';
+      b.textContent = 'Load earlier messages';
+      b.onclick = requestOlder;
+      list.appendChild(b);
+    }
+    msgs.forEach(m => list.appendChild(makeEl(m)));
+    updateTicks();
+  }
+
+  const scrollBottom = () => { list.scrollTop = list.scrollHeight; };
+
+  function requestOlder() {
+    if (loadingOlder || !msgs.length) return;
+    loadingOlder = true;
+    if (!send({ t: 'o', b: msgs[0].id })) loadingOlder = false;
+  }
+
+  // Tell the server how far we have read (only while the page is actually visible).
+  function markRead() {
+    if (document.visibilityState !== 'visible') return;
+    let last = 0;
+    for (let i = msgs.length - 1; i >= 0; i--) {
+      if (msgs[i].n !== me) { last = msgs[i].id; break; }
+    }
+    if (last > sentRead && send({ t: 'r', id: last })) sentRead = last;
+  }
+
+  // ---------- incoming ----------
+  function handle(m) {
+    switch (m.t) {
+      case 'h':
+        other = m.other; otherOn = m.online; otherSeen = m.seen; otherRead = m.or;
+        msgs = m.msgs; more = m.more;
+        renderAll(); scrollBottom(); renderStatus(); markRead();
+        break;
+      case 'm': {
+        const msg = { id: m.id, n: m.n, x: m.x, ts: m.ts };
+        msgs.push(msg);
+        const nearBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 90;
+        list.appendChild(makeEl(msg));
+        updateTicks();
+        if (nearBottom || msg.n === me) scrollBottom();
+        if (msg.n !== me) markRead();
+        break;
+      }
+      case 'o': {
+        const prevTop = list.scrollTop, prevH = list.scrollHeight;
+        msgs = m.msgs.concat(msgs); more = m.more; loadingOlder = false;
+        renderAll();
+        list.scrollTop = prevTop + (list.scrollHeight - prevH);
+        break;
+      }
+      case 'p':
+        if (m.n !== me) {
+          other = m.n; otherOn = m.on;
+          if (m.ts) otherSeen = m.ts;
+          renderStatus();
+        }
+        break;
+      case 'r':
+        otherRead = Math.max(otherRead, m.id);
+        updateTicks();
+        break;
+      case 'bad':
+        stop = true; store.del('key'); showLogin('Wrong key. Try again.');
+        break;
+      case 'wait':
+        stop = true; showLogin('Too many wrong tries. Wait a minute and try again.');
+        break;
+      case 'full':
+        stop = true; showLogin('This chat already has two people.');
+        break;
+    }
+  }
+
+  // ---------- connection ----------
+  let lastRx = Date.now();
+  function dropSocket() {
+    if (!ws) return;
+    ws.onopen = ws.onmessage = ws.onclose = null;
+    try { ws.close(); } catch {}
+    ws = null; retry = 0; renderStatus(); connect();
+  }
+  // Small keep-alive: Cloudflare answers "pong" without any cost, and a dead connection gets replaced.
+  setInterval(() => {
+    if (!ws || ws.readyState !== 1) return;
+    if (Date.now() - lastRx > 70000) return dropSocket();
+    ws.send('ping');
+  }, 25000);
+
+  function connect() {
+    if (stop || (ws && ws.readyState < 2)) return;
+    ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws');
+    ws.onopen = () => { retry = 0; send({ t: 'hi', n: me, k: key }); renderStatus(); };
+    ws.onmessage = e => { lastRx = Date.now(); if (e.data === 'pong') return; try { handle(JSON.parse(e.data)); } catch {} };
+    ws.onclose = () => {
+      loadingOlder = false;
+      renderStatus();
+      if (!stop) setTimeout(connect, Math.min(1000 * 2 ** retry++, 15000));
+    };
+  }
+
+  // ---------- login ----------
+  function showLogin(msg) {
+    $('err').textContent = msg || '';
+    $('login').hidden = false;
+    $('nameIn').value = me || store.get('name');
+  }
+  function start() {
+    $('login').hidden = true;
+    stop = false;
+    renderStatus();
+    connect();
+  }
+  $('joinBtn').onclick = () => {
+    me = $('nameIn').value.trim();
+    key = $('keyIn').value;
+    if (!me || !key) { $('err').textContent = 'Enter your name and the shared key.'; return; }
+    store.set('name', me); store.set('key', key);
+    start();
+  };
+
+  // ---------- composer ----------
+  function autosize() {
+    input.style.height = 'auto';
+    input.style.height = Math.min(input.scrollHeight, 120) + 'px';
+  }
+  function sendMsg() {
+    const x = input.value.trim();
+    if (!x) return;
+    if (send({ t: 'm', x })) { input.value = ''; autosize(); }
+    input.focus();
+  }
+  $('sendBtn').onclick = sendMsg;
+  input.addEventListener('input', autosize);
+  input.addEventListener('keydown', e => {
+    // On desktop Enter sends; on phones Enter adds a new line and the button sends.
+    if (e.key === 'Enter' && !e.shiftKey && matchMedia('(pointer: fine)').matches) {
+      e.preventDefault(); sendMsg();
+    }
+  });
+
+  // ---------- keep it live ----------
+  const wake = () => {
+    if (document.visibilityState !== 'visible') return;
+    markRead();
+    if (!stop && (!ws || ws.readyState > 1)) { retry = 0; connect(); }
+    else if (ws && ws.readyState === 1) {
+      const t = Date.now();
+      ws.send('ping');
+      setTimeout(() => { if (lastRx < t) dropSocket(); }, 6000); // phone woke up: is the connection still alive?
+    }
+  };
+  document.addEventListener('visibilitychange', wake);
+  window.addEventListener('focus', wake);
+  window.addEventListener('online', wake);
+
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+
+  me = store.get('name'); key = store.get('key');
+  if (me && key) start(); else showLogin('');
+})();
+</script>
+</body>
+</html>
