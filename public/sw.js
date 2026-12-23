@@ -12,3 +12,9 @@ self.addEventListener('fetch', e => {
     return hit || net;
   }));
 });
+// Tapping a notification opens the chat.
+self.addEventListener('notificationclick', e => {
+  e.notification.close();
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true })
+    .then(list => (list.length ? list[0].focus() : self.clients.openWindow('/'))));
+});
