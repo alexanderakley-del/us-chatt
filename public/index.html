@@ -260,6 +260,7 @@ textarea:focus-visible, input:focus-visible { outline: 2px solid var(--mine); ou
   function connect() {
     if (stop || (ws && ws.readyState < 2)) return;
     ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws');
+   ws.addEventListener('message', extra);
     ws.onopen = () => { retry = 0; send({ t: 'hi', n: me, k: key }); renderStatus(); };
     ws.onmessage = e => { lastRx = Date.now(); if (e.data === 'pong') return; try { handle(JSON.parse(e.data)); } catch {} };
     ws.onclose = () => {
@@ -301,7 +302,36 @@ textarea:focus-visible, input:focus-visible { outline: 2px solid var(--mine); ou
     input.focus();
   }
   $('sendBtn').onclick = sendMsg;
-  input.addEventListener('input', autosize);
+// ---------- typing indicator + notifications while the app is open in the background ----------
+  let lastTypingSent = 0, typingTimer = null;
+  function sendTyping() {
+    const now = Date.now();
+    if (input.value && now - lastTypingSent > 2500 && send({ t: 'y' })) lastTypingSent = now;
+  }
+  function notify(m) {
+    if (document.visibilityState === 'visible' || !('Notification' in window) || Notification.permission !== 'granted') return;
+    const title = other || 'New message';
+    const opts = { body: String(m.x).slice(0, 140), tag: 'us-chat', renotify: true, icon: '/icon.svg' };
+    if ('serviceWorker' in navigator) navigator.serviceWorker.ready.then(r => r.showNotification(title, opts)).catch(() => {});
+    else { try { new Notification(title, opts); } catch {} }
+  }
+  function extra(e) {
+    let m;
+    try { m = JSON.parse(e.data); } catch { return; }
+    if (m.t === 'y') {
+      status.textContent = 'typing…';
+      clearTimeout(typingTimer);
+      typingTimer = setTimeout(renderStatus, 3500);
+    } else if (m.t === 'm' && m.n !== me) {
+      clearTimeout(typingTimer);
+      renderStatus();
+      notify(m);
+    }
+  }
+  document.addEventListener('click', () => {
+    if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission();
+  }, { once: true });
+  input.addEventListener('input', () => { autosize(); sendTyping(); });
   input.addEventListener('keydown', e => {
     // On desktop Enter sends; on phones Enter adds a new line and the button sends.
     if (e.key === 'Enter' && !e.shiftKey && matchMedia('(pointer: fine)').matches) {
