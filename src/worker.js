@@ -116,7 +116,7 @@ export class Chat extends DurableObject {
     if (!a.name) return this.login(ws, a, m);
 
   if (m.t === 'y') return this.sendToOthers(a.name, { t: 'y' });
-    if (m.t === 'm') {  if (m.t === 'm') {
+    if (m.t === 'm') {
       const x = String(m.x || '').trim().slice(0, 2000);
       if (!x) return;
       const ts = Date.now();
